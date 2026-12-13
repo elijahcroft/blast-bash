@@ -37,6 +37,19 @@ canvas{display:block;position:fixed;inset:0}
 #top{position:absolute;top:14px;left:0;right:0;text-align:center}
 #topA{font-size:30px;letter-spacing:1px}
 #topB{font-size:18px;margin-top:2px}
+#scoreBig{font-size:44px;line-height:1.1;color:#ffd23f;display:inline-block}
+#scoreBig.bump{animation:bump .25s ease-out}
+@keyframes bump{0%{transform:scale(1.45)}100%{transform:scale(1)}}
+#topA.urgent{animation:low .3s infinite alternate;color:#ff5a4f}
+#fever{position:absolute;inset:0;opacity:0;transition:opacity .3s;border:10px solid transparent;border-image:linear-gradient(90deg,#ff5a4f,#ffd23f,#5df25d,#3fe0ff,#c77dff,#ff5a4f) 1;animation:hue 1s linear infinite}
+body.fever #fever{opacity:1}
+body.fever #combo{animation:hue .6s linear infinite}
+@keyframes hue{to{filter:hue-rotate(360deg)}}
+#feverTag{position:absolute;top:96px;left:0;right:0;text-align:center;font-size:24px;color:#ffd23f;opacity:0}
+body.fever #feverTag{opacity:1;animation:hue .5s linear infinite}
+#rank{font-size:150px;line-height:1;opacity:0}
+#rank.stamp{animation:stamp .45s cubic-bezier(.2,1.6,.4,1) forwards}
+@keyframes stamp{0%{opacity:0;transform:scale(4) rotate(-30deg)}100%{opacity:1;transform:scale(1) rotate(-8deg)}}
 #feed{position:absolute;top:14px;right:16px;display:flex;flex-direction:column;align-items:flex-end;gap:6px;font-size:15px}
 #feed div{background:rgba(29,43,74,.7);padding:5px 10px;border-radius:8px;animation:pop .25s}
 #announce{position:absolute;top:24%;left:0;right:0;text-align:center;font-size:64px;opacity:0;letter-spacing:2px}
@@ -114,7 +127,7 @@ input[type=text]{font:inherit;font-size:22px;padding:10px 14px;border:4px solid 
   <div id="vig"></div><div id="flash"></div>
   <div id="hurtDir"><b></b></div>
   <div id="cross"><i></i><i></i><i></i><i></i><u></u><b id="hm"></b></div>
-  <div id="top" class="o"><div id="topA"></div><div id="topB"></div></div>
+  <div id="fever"></div><div id="top" class="o"><div id="topA"></div><div id="scoreBig"></div><div id="topB"></div></div><div id="feverTag" class="o">FEVER! 2X POINTS</div>
   <div id="feed" class="o"></div>
   <div id="announce" class="o"></div>
   <div id="sub" class="o"></div>
@@ -175,6 +188,7 @@ input[type=text]{font:inherit;font-size:22px;padding:10px 14px;border:4px solid 
 
 <div id="over" class="screen hidden">
   <h2 class="o" id="overT">YOU GOT BLASTED!</h2>
+  <div id="rank" class="o"></div>
   <div id="stats" class="o"></div>
   <div class="btns"><button id="againBtn">PLAY AGAIN</button><button id="menuBtn" class="b4">MENU</button></div>
 </div>
@@ -392,6 +406,53 @@ const S = {
   over() { [523, 440, 349, 262].forEach((f, i) => tone('triangle', f, f * 0.98, 0.35, 0.25, i * 0.18)); },
   streak() { [523, 659, 784, 1047].forEach((f, i) => tone('square', f, f, 0.12, 0.1, i * 0.05)); },
 };
+// ---- music: a beat that builds with your combo ----
+const MUS = { on: false, step: 0, next: 0, timer: null, lvl: 0, gain: null };
+const STEP = 60 / 132 / 4;
+const BASS = [0, 0, 12, 0, 0, 12, 0, 10, 0, 0, 12, 0, 7, 0, 10, 12];
+const LEAD = [12, 16, 19, 24, 19, 16, 12, 16, 24, 19, 16, 19, 28, 24, 19, 16];
+const ROOTS = [0, -4, -2, 3];
+function mOsc(type, f0, f1, t, dur, vol, lp) {
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  if (lp) { const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = lp; o.connect(f); f.connect(g); } else o.connect(g);
+  g.connect(MUS.gain); o.start(t); o.stop(t + dur + 0.05);
+}
+function mNoise(t, dur, vol, type, freq, q = 1) {
+  const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  s.buffer = noiseBuf; f.type = type; f.frequency.value = freq; f.Q.value = q;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(MUS.gain); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.05);
+}
+function mPlay(st, t) {
+  const b = st % 16, root = ROOTS[(st >> 4) % 4], L = MUS.lvl;
+  if (b % 4 === 0) mOsc('sine', 170, 42, t, 0.3, L >= 3 ? 1 : 0.8);
+  if (L >= 1 && b % 2 === 1) mNoise(t, 0.035, 0.18, 'highpass', 8000);
+  if (L >= 1 && b % 4 === 2) mNoise(t, 0.09, 0.22, 'highpass', 6000);
+  if (L >= 2 && (b === 4 || b === 12)) mNoise(t, 0.14, 0.45, 'bandpass', 1500, 1.3);
+  if (b % 2 === 0) { const f = 55 * 2 ** ((BASS[b] + root) / 12); mOsc('sawtooth', f, f, t, STEP * 1.7, L >= 2 ? 0.22 : 0.12, L >= 2 ? 900 : 400); }
+  if (L >= 3) { const f = 220 * 2 ** ((LEAD[b] + root) / 12); mOsc('square', f, f, t, STEP * 0.9, 0.06, 3000); if (b % 4 === 0) mOsc('triangle', f * 2, f * 2, t, STEP * 2, 0.05); }
+  if (L >= 2 && b === 0) mNoise(t, 0.6, 0.12, 'highpass', 5000);
+}
+function mTick() {
+  if (!AC || !MUS.on) return;
+  while (MUS.next < AC.currentTime + 0.12) { mPlay(MUS.step, MUS.next); MUS.next += STEP; MUS.step = (MUS.step + 1) % 64; }
+}
+function mStart() {
+  if (!AC) return;
+  if (!MUS.gain) { MUS.gain = AC.createGain(); MUS.gain.gain.value = 0.3; MUS.gain.connect(master); }
+  if (MUS.on) return;
+  MUS.on = true; MUS.next = AC.currentTime + 0.06; MUS.timer = setInterval(mTick, 25);
+}
+function mStop() { MUS.on = false; clearInterval(MUS.timer); MUS.step = 0; }
+const PENTA = [0, 2, 4, 7, 9];
+function popSound(n) {
+  const k = Math.min(n - 1, 14), semi = PENTA[k % 5] + 12 * Math.floor(k / 5), f = 392 * 2 ** (semi / 12);
+  tone('triangle', f, f * 1.01, 0.22, 0.32); tone('sine', f * 2, f * 2, 0.15, 0.12, 0.03); tone('sine', f * 3, f * 3, 0.1, 0.06, 0.06);
+  noise(0.09, 0.4, 5000, 900, 'bandpass', 1);
+  if (n >= 10) tone('square', f * 1.5, f * 1.5, 0.12, 0.05, 0.05);
+}
 function distVol(p) { return clamp(1 - camera.position.distanceTo(p) / 70, 0, 1); }
 
 // ================= particles / fx =================
@@ -593,10 +654,11 @@ function spotBlocked(p, r, h) {
   for (const b of solids) if (p.x + r + 0.4 > b.min.x && p.x - r - 0.4 < b.max.x && p.z + r + 0.4 > b.min.z && p.z - r - 0.4 < b.max.z && p.y + h + 0.3 > b.min.y && p.y - 0.3 < b.max.y) return true;
   return false;
 }
-function spawnTarget(kind) {
+function spawnTarget(kind, at) {
   const T = ETYPES[kind];
-  let pos, tries = 0;
-  do {
+  let pos = at, tries = 0;
+  if (at && spotBlocked(at, T.r, T.h)) return null;
+  if (!at) do {
     pos = new V3(rand(-34, 34), pick([0.6, 0.6, 2.5, 4.5, 7.5, 10, 13]), rand(-34, 34));
     tries++;
   } while (tries < 50 && (spotBlocked(pos, T.r, T.h) || Math.hypot(pos.x - P.pos.x, pos.z - P.pos.z) < 8));
@@ -613,6 +675,7 @@ function spawnTarget(kind) {
   };
   e.g.position.copy(pos); e.g.scale.setScalar(0.01); scene.add(e.g); enemies.push(e);
   burst(sparks, eCenter(e), 14, 6, 0.1, 0.4, [color, 0xffffff], 0);
+  return e;
 }
 function removeEnemy(e) { scene.remove(e.g); e.mats.forEach(m => m.dispose()); enemies.splice(enemies.indexOf(e), 1); }
 function eCenter(e, out = new V3()) { return out.set(e.pos.x, e.pos.y + e.h * 0.5, e.pos.z); }
@@ -683,31 +746,64 @@ function damageEnemy(e, amt, hs, dir, kb, wkey) {
   if (e.hp <= 0) killEnemy(e, hs, wkey);
   else { hitmark(false); if (hs) S.head(); else S.hit(); }
 }
+const CONFETTI = [0xff5a4f, 0xffd23f, 0x5df25d, 0x3fe0ff, 0xc77dff, 0xff8fb1, 0xffffff];
 function killEnemy(e, hs, wkey) {
+  if (!enemies.includes(e)) return;
   const T = e.T, c = eCenter(e);
-  burst(debris, c, type(e) === 'big' ? 60 : 26, 12, e.r * 0.35, 2.2, [T.color, T.color, 0xffffff, 0x1d2b4a], 28, 6);
-  burst(sparks, c, 30, 14, 0.12, 0.5, [T.color, 0xffffff, 0xffd23f], 10);
+  burst(debris, c, type(e) === 'big' ? 60 : 22, 12, e.r * 0.35, 2.2, [T.color, T.color, 0xffffff, 0x1d2b4a], 28, 6);
+  burst(debris, c, G.fever ? 40 : 22, 9, 0.13, 2.8, CONFETTI, 7, 6);
+  burst(sparks, c, 34, 15, 0.12, 0.5, [T.color, 0xffffff, 0xffd23f], 10);
   ring(c.clone(), 3 + e.r * 2, T.color, 0.4);
   removeEnemy(e);
-  S.kill(); hitmark(true);
+  hitmark(true);
   SOLO.kills++; if (hs) SOLO.heads++;
-  COMBO.n++; COMBO.t = 2.5; SOLO.bestCombo = Math.max(SOLO.bestCombo, COMBO.n);
+  COMBO.n++; COMBO.t = G.fever ? 3.5 : 2.5; SOLO.bestCombo = Math.max(SOLO.bestCombo, COMBO.n);
+  popSound(COMBO.n);
   const air = !P.onGround, fast = Math.hypot(P.vel.x, P.vel.z) > 13;
   let mult = 1 + 0.25 * (COMBO.n - 1);
   if (air) { mult += 0.5; SOLO.air++; }
   if (fast) mult += 0.5;
+  if (G.fever) mult *= 2;
   const pts = Math.round(T.score * mult + (hs ? 50 : 0));
   SOLO.score += pts;
-  spawnNum(c.clone().setY(c.y + 1), '+' + pts, '#5df25d', true);
+  spawnNum(c.clone().setY(c.y + 1), '+' + pts, G.fever ? '#' + new THREE.Color().setHSL(Math.random(), 1, 0.6).getHexString() : '#5df25d', true);
   const sn = streakName(COMBO.n);
   if (T.time) { SOLO.time += T.time; subAnn('+' + T.time + ' SECONDS!', '#ffd23f'); S.pickup(); }
-  else {
+  else if (wkey !== 'chain') {
     const tags = [air && 'AIR', fast && 'SPEED', hs && 'BULLSEYE'].filter(Boolean);
     if (tags.length && !sn) subAnn(tags.join(' + ') + ' POP!', '#3fe0ff');
   }
-  if (sn) { announce(sn, COMBO.n >= 5 ? '#ff5a4f' : '#ffd23f'); S.streak(); }
-  G.hitstop = 0.03;
-  if (COMBO.n >= 5 && COMBO.n % 5 === 0) G.slowT = 0.35;
+  if (sn && wkey !== 'chain') { announce(sn, COMBO.n >= 5 ? '#ff5a4f' : '#ffd23f'); S.streak(); }
+  if (SOLO.kills % 25 === 0) { SOLO.time += 5; announce('+5 BONUS SECONDS!', '#5df25d'); S.wave(); }
+  // juice
+  G.hitstop = wkey === 'chain' ? 0.015 : 0.035;
+  G.fovKick += 2.5; $('flash').style.opacity = G.fever ? 0.14 : 0.07;
+  addShake(0.08);
+  if (COMBO.n === 10 && !G.fever) feverOn();
+  if (COMBO.n % 10 === 0 && wkey !== 'chain') superPop(c);
+  else if (COMBO.n >= 5 && COMBO.n % 5 === 0) G.slowT = 0.35;
+}
+function feverOn() {
+  G.fever = true; document.body.classList.add('fever');
+  announce('FEVER!!!', '#ffd23f'); S.streak();
+  setTimeout(() => S.streak(), 150);
+}
+function feverOff() {
+  if (!G.fever) return;
+  G.fever = false; document.body.classList.remove('fever');
+  subAnn('FEVER OVER', '#ffffff');
+}
+function superPop(c) {
+  subAnn('SUPER POP CHAIN!', '#ff8fb1');
+  ring(c.clone(), 20, 0xffffff, 0.6); ring(c.clone(), 14, 0xff8fb1, 0.8);
+  boomFx(c, 3, 0xff8fb1);
+  G.slowT = 0.6;
+  const near = enemies.filter(e => eCenter(e).distanceTo(c) < 11).sort((a, b) => eCenter(a).distanceTo(c) - eCenter(b).distanceTo(c));
+  near.forEach((e, i) => setTimeout(() => {
+    if (!enemies.includes(e) || G.state !== 'play') return;
+    tracer(c, eCenter(e), 0xff8fb1, 0.05, 0.25);
+    killEnemy(e, false, 'chain');
+  }, 90 + i * 85));
 }
 
 function hurt(amt, src) {
@@ -786,7 +882,8 @@ function fire() {
   if (W.switchT > 0 || W.reloadT > 0 || W.cd > 0) return;
   if (W.ammo[W.cur] <= 0) { S.empty(); startReload(); W.cd = 0.25; return; }
   W.ammo[W.cur]--;
-  W.cd = 1 / (w.rate * (P.odT > 0 ? 1.8 : 1));
+  W.cd = 1 / (w.rate * (P.odT > 0 ? 1.8 : G.fever ? 1.45 : 1));
+  const tc = G.fever ? new THREE.Color().setHSL(Math.random(), 1, 0.6).getHex() : w.color;
   SOLO.shots++;
   const o = camera.position.clone();
   const { f, r, u } = camBasis();
@@ -821,10 +918,10 @@ function fire() {
         impact(hp, t.kind === 'e' ? t.ref.T.color : 0xffffff, w.pellets > 1 ? 2 : 6);
         if (!w.pierce) end = hp;
       }
-      if (!list.length || w.pierce) { if (tw < 250) impact(end, w.color, w.pellets > 1 ? 2 : 5); }
+      if (!list.length || w.pierce) { if (tw < 250) impact(end, tc, w.pellets > 1 ? 2 : 5); }
       fxEnds.push(end);
-      if (w.key === 'rail') railBeam(muzzle, end, w.color, r, u);
-      else tracer(muzzle, end, w.color, w.pellets > 1 ? 0.018 : 0.03, w.pellets > 1 ? 0.07 : 0.06);
+      if (w.key === 'rail') railBeam(muzzle, end, tc, r, u);
+      else tracer(muzzle, end, tc, (w.pellets > 1 ? 0.018 : 0.03) * (G.fever ? 1.6 : 1), w.pellets > 1 ? 0.07 : 0.06);
     }
     if (hits.size) SOLO.hits++;
     applyHits(hits, w.key, f);
@@ -982,14 +1079,22 @@ function updateHud() {
     if (G.mode === 'solo') {
       const sec = Math.ceil(SOLO.time);
       $('topA').textContent = SOLO.breakT > 0 ? 'GET READY' : Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0');
-      $('topA').style.color = SOLO.breakT <= 0 && sec <= 10 ? '#ff5a4f' : '';
-      $('topB').textContent = SOLO.score.toLocaleString() + ' PTS · ' + SOLO.kills + ' POPPED';
+      $('topA').classList.toggle('urgent', SOLO.breakT <= 0 && sec <= 10);
+      $('topB').textContent = SOLO.kills + ' POPPED';
     } else if (G.mode === 'online') {
       const ranked = NET.roster.slice().sort((a, b) => (NET.scores[b.id] || 0) - (NET.scores[a.id] || 0));
       $('topA').textContent = 'FIRST TO ' + KILL_GOAL;
       $('topB').innerHTML = ranked.slice(0, 4).map(p => `<span style="color:${p.c}">${esc(p.name)} ${NET.scores[p.id] || 0}</span>`).join(' &nbsp; ');
     }
   }
+  if (G.mode === 'solo') {
+    const prev = Math.round(SOLO.shown || 0);
+    SOLO.shown = (SOLO.shown || 0) + (SOLO.score - (SOLO.shown || 0)) * Math.min(1, 0.18);
+    if (SOLO.score - SOLO.shown < 1) SOLO.shown = SOLO.score;
+    const now = Math.round(SOLO.shown);
+    if (now !== prev) { $('scoreBig').textContent = now.toLocaleString(); if (now - prev > 40) restart($('scoreBig'), 'bump'); }
+    $('scoreBig').style.display = '';
+  } else $('scoreBig').style.display = 'none';
   $('relBar').style.opacity = W.reloadT > 0 ? 1 : 0;
   if (W.reloadT > 0) $('relFill').style.width = (100 * (1 - W.reloadT / w.reload)) + '%';
   $('dashFill').style.width = (50 * (P.dashN + (P.dashN < 2 ? 1 - clamp(P.dashCd / 1.1, 0, 1) : 0))) + '%';
@@ -1020,6 +1125,7 @@ document.addEventListener('pointerlockerror', () => { G.noLock = true; setPaused
 function setPaused(p) {
   if (G.state !== 'play' && G.state !== 'dead') p = false;
   G.paused = p && G.mode === 'solo';
+  if (G.mode === 'solo' && G.state === 'play') { if (G.paused) mStop(); else mStart(); }
   $('pause').classList.toggle('hidden', !p);
   $('quitBtn').textContent = G.mode === 'online' ? 'LEAVE MATCH' : 'QUIT TO MENU';
   $('resumeBtn').textContent = G.mode === 'online' ? 'BACK TO THE FIGHT' : 'RESUME';
@@ -1288,7 +1394,7 @@ function startSolo() {
   clearWorld();
   Object.assign(SOLO, { time: 60, score: 0, kills: 0, spawnT: 0, breakT: 2.2, heads: 0, shots: 0, hits: 0, bestCombo: 0, air: 0, lastSec: 99 });
   for (let i = 0; i < 9; i++) spawnTarget(i < 3 ? 'zip' : 'pop');
-  $('hpBox').style.visibility = 'hidden';
+  $('hpBox').style.visibility = 'hidden'; $('scoreBig').textContent = '0';
   COMBO.n = 0; COMBO.t = 0;
   resetPlayer(0, 0, 26);
   showScreen(null); $('hud').classList.remove('off'); $('dead').classList.add('hidden');
@@ -1296,10 +1402,12 @@ function startSolo() {
   setTimeout(() => { $('tip').textContent = ''; }, 7000);
   buildSlots(); hudCache = '';
   announce('GET READY!', '#ffd23f');
+  SOLO.shown = 0; G.fever = false; document.body.classList.remove('fever'); mStart();
   lockPointer();
 }
 function updateSolo(dt) {
-  if (COMBO.t > 0) { COMBO.t -= dt; if (COMBO.t <= 0) COMBO.n = 0; }
+  if (COMBO.t > 0) { COMBO.t -= dt; if (COMBO.t <= 0) { if (COMBO.n >= 3) subAnn('COMBO x' + COMBO.n + ' ENDED', '#ffffff'); COMBO.n = 0; feverOff(); } }
+  MUS.lvl = G.fever ? 3 : COMBO.n >= 5 ? 2 : COMBO.n >= 2 || SOLO.time < 10 ? 1 : 0;
   if (SOLO.breakT > 0) {
     SOLO.breakT -= dt;
     if (SOLO.breakT <= 0) { announce('GO!', '#5df25d'); S.wave(); hudCache = ''; }
@@ -1307,11 +1415,14 @@ function updateSolo(dt) {
   }
   SOLO.time -= dt;
   if (SOLO.time <= 0) { SOLO.time = 0; timeUp(); return; }
-  const want = 9 + Math.min(4, Math.floor(SOLO.kills / 15));
+  const want = 11 + Math.min(6, Math.floor(SOLO.kills / 15));
   SOLO.spawnT -= dt;
   if (enemies.length < want && SOLO.spawnT <= 0) {
     const r = Math.random();
-    spawnTarget(r < 0.09 ? 'gold' : r < 0.15 ? 'big' : r < 0.45 ? 'zip' : 'pop');
+    if (r < 0.2) {
+      const a = spawnTarget('pop');
+      if (a) { a.mv = 'none'; for (let i = 0; i < 3 + (Math.random() * 3 | 0); i++) { const t = spawnTarget('pop', a.base.clone().add(new V3(rand(-2.2, 2.2), rand(-1, 1.6), rand(-2.2, 2.2)).setY(Math.max(0.6, a.base.y + rand(-1, 1.6))))); if (t) t.mv = 'none'; } }
+    } else spawnTarget(r < 0.29 ? 'gold' : r < 0.35 ? 'big' : r < 0.6 ? 'zip' : 'pop');
     SOLO.spawnT = 0.25;
   }
   const sec = Math.ceil(SOLO.time);
@@ -1319,6 +1430,7 @@ function updateSolo(dt) {
 }
 function timeUp() {
   G.state = 'dead'; G.deadT = 1.4; G.slowT = 1.2;
+  mStop(); feverOff(); COMBO.n = 0;
   announce("TIME'S UP!", '#ff5a4f'); S.over(); W.trigger = false;
 }
 function playerDied() {
@@ -1339,14 +1451,32 @@ function soloOver() {
   const best = store.bestRush || 0, isBest = SOLO.score > best;
   if (isBest) { store.bestRush = SOLO.score; save(); }
   $('overT').style.color = '';
-  $('overT').textContent = isBest ? 'NEW HIGH SCORE!' : "TIME'S UP!";
+  $('overT').textContent = "TIME'S UP!";
   const acc = SOLO.shots ? Math.round(100 * SOLO.hits / SOLO.shots) : 0;
-  $('stats').innerHTML = `Score <b>${SOLO.score.toLocaleString()}</b><br>Targets popped <b>${SOLO.kills}</b> · Best combo <b>x${SOLO.bestCombo}</b><br>Air pops <b>${SOLO.air}</b> · Bullseyes <b>${SOLO.heads}</b> · Accuracy <b>${acc}%</b><br>Best <b>${(store.bestRush || 0).toLocaleString()}</b>`;
+  $('stats').innerHTML = `Score <b id="tally">0</b><br>Targets popped <b>${SOLO.kills}</b> · Best combo <b>x${SOLO.bestCombo}</b><br>Air pops <b>${SOLO.air}</b> · Bullseyes <b>${SOLO.heads}</b> · Accuracy <b>${acc}%</b><br>Best <b>${(store.bestRush || 0).toLocaleString()}</b>`;
+  const rk = $('rank'); rk.className = 'o'; rk.textContent = '';
+  const final = SOLO.score, t0 = performance.now(), D = 1500;
+  const R = final >= 60000 ? ['S', '#ffd23f'] : final >= 35000 ? ['A', '#5df25d'] : final >= 18000 ? ['B', '#3fe0ff'] : final >= 8000 ? ['C', '#ff8fb1'] : ['D', '#ffffff'];
+  let lastTick = 0;
+  const step = now => {
+    if (G.state !== 'over' || G.mode !== 'solo') return;
+    const k = Math.min(1, (now - t0) / D), v = Math.round(final * (1 - (1 - k) ** 3));
+    $('tally').textContent = v.toLocaleString();
+    if (now - lastTick > 55 && k < 1) { lastTick = now; tone('square', 600 + 900 * k, 600 + 900 * k, 0.04, 0.08); }
+    if (k < 1) requestAnimationFrame(step);
+    else {
+      rk.textContent = R[0]; rk.style.color = R[1]; restart(rk, 'stamp');
+      S.boom(0.7); [523, 659, 784, 1047, 1319].forEach((f, i) => tone('triangle', f, f, 0.25, 0.18, i * 0.07));
+      if (isBest) { $('overT').textContent = 'NEW HIGH SCORE!'; $('overT').style.color = '#ffd23f'; restart($('overT'), 'stamp'); }
+    }
+  };
+  requestAnimationFrame(step);
   $('againBtn').textContent = 'PLAY AGAIN'; $('againBtn').classList.remove('hidden');
   $('menuBtn').textContent = 'MENU';
   showScreen('over');
 }
 function toMenu(msg) {
+  mStop(); G.fever = false; document.body.classList.remove('fever');
   G.mode = 'none'; G.state = 'menu'; G.paused = false; G.ts = 1;
   try { document.exitPointerLock(); } catch (e) { /* ignore */ }
   clearWorld(); clearAvatars();
@@ -1604,7 +1734,7 @@ function startOnlineMatch(sc) {
   respawnOnline();
   showScreen(null); $('hud').classList.remove('off'); $('dead').classList.add('hidden'); $('hpBox').style.visibility = ''; $('topA').style.color = '';
   buildSlots(); hudCache = '';
-  announce('FIRST TO ' + KILL_GOAL + '!', '#ffd23f');
+  announce('FIRST TO ' + KILL_GOAL + '!', '#ffd23f'); mStart();
   $('tip').textContent = 'Hold TAB for the scoreboard'; setTimeout(() => { $('tip').textContent = ''; }, 5000);
   if (document.pointerLockElement !== canvas) { if (isHost()) lockPointer(); else setPaused(true); }
 }
@@ -1627,6 +1757,7 @@ function endOnline(w, sc) {
   try { document.exitPointerLock(); } catch (e) { /* ignore */ }
   $('hud').classList.add('off'); $('dead').classList.add('hidden');
   const wp = NET.roster.find(r => r.id === +w);
+  $('rank').className = 'o'; $('rank').textContent = '';
   $('overT').textContent = (+w === NET.id ? 'YOU WIN!' : (wp ? wp.name : 'SOMEONE') + ' WINS!');
   $('overT').style.color = wp ? wp.c : '#fff';
   const ranked = NET.roster.slice().sort((a, b) => (NET.scores[b.id] || 0) - (NET.scores[a.id] || 0));
@@ -1744,6 +1875,7 @@ function frame(now) {
     if (G.mode === 'online') {
       updateAvatars(dt);
       if (COMBO.t > 0) { COMBO.t -= dt; if (COMBO.t <= 0) COMBO.n = 0; }
+      MUS.lvl = COMBO.n >= 3 ? 2 : 1;
       if (G.state === 'dead') { G.deadT -= rdt; $('deadT').textContent = ($('deadT').textContent.split(' · ')[0] || '') + ' · back in ' + Math.max(0, Math.ceil(G.deadT)); if (G.deadT <= 0) respawnOnline(); }
     }
     updateRockets(dt);
